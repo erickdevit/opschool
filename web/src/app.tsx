@@ -518,15 +518,15 @@ function Shell() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col h-screen overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col h-dvh overflow-y-auto overflow-x-hidden">
         {/* Top Navigation Bar */}
-        <header className="sticky top-0 z-20 shrink-0 flex items-center justify-between h-14 px-4 sm:px-6 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 shrink-0 flex items-center justify-between gap-2 h-14 px-3 sm:px-6 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Abrir menu"
-              className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 md:hidden transition-colors"
+              className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 md:hidden transition-colors shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -535,7 +535,7 @@ function Shell() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {/* Profile Avatar with Dropdown */}
             <UserDropdown
               session={session}
@@ -545,7 +545,7 @@ function Shell() {
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+        <main className="flex-1 w-full max-w-7xl mx-auto p-3 sm:p-6 lg:p-8 min-w-0">
           <AppRoutes />
         </main>
       </div>

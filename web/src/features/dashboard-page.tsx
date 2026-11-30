@@ -265,11 +265,13 @@ export function DashboardPage() {
   const from = safeCanonicalDate(range.from);
   const to = safeCanonicalDate(range.to);
   const validRange = Boolean(from && to && from <= to);
+  const hasAttributeFilter = Boolean(filterWeekDay || filterShift || filterLabId);
 
   const [serverAnalytics, setServerAnalytics] = useState<any>(null);
 
   useEffect(() => {
-    if (!validRange || typeof api.getAnalytics !== 'function') return;
+    setServerAnalytics(null);
+    if (!validRange || (hasAttributeFilter && !selectedClassId) || typeof api.getAnalytics !== 'function') return;
     let active = true;
     api.getAnalytics({ from: from!, to: to!, classId: selectedClassId || undefined })
       .then((res) => {
@@ -281,14 +283,14 @@ export function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [api, from, to, validRange, selectedClassId]);
+  }, [api, from, to, validRange, selectedClassId, hasAttributeFilter]);
 
   const localAnalytics = useMemo(
     () =>
       buildAnalytics(
         {
           attendance: attendance.items ?? [],
-          classes: classes.items ?? [],
+          classes: hasAttributeFilter && !selectedClassId ? filteredClasses : (classes.items ?? []),
           students: students.items ?? [],
           enrollments: enrollments.items ?? [],
           classTeachers: classTeachers.items ?? [],
@@ -297,7 +299,7 @@ export function DashboardPage() {
           ? { from: from!, to: to!, classId: selectedClassId || undefined }
           : { from: '9999-12-31', to: '0000-01-01' },
       ),
-    [attendance.items, classTeachers.items, classes.items, enrollments.items, from, students.items, to, validRange, selectedClassId],
+    [attendance.items, classTeachers.items, classes.items, enrollments.items, filteredClasses, from, hasAttributeFilter, students.items, to, validRange, selectedClassId],
   );
 
   const analytics: AnalyticsResult = useMemo(() => {

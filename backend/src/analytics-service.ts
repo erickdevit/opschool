@@ -29,7 +29,7 @@ export async function getAnalyticsData(env: Env, user: AuthUser, url: URL): Prom
   const cacheKey = `analytics:${user.role}:${type || ''}:${user.id}:${courseId || ''}:${classId || ''}:${studentId || ''}:${teacherId || ''}:${from}:${to}`;
 
   const defaultBaseline = {
-    attendanceRate: 100,
+    attendanceRate: 0,
     distinctCalls: 0,
     activeStudents: 0,
     riskStudents: 0,
@@ -170,7 +170,7 @@ export async function getAnalyticsData(env: Env, user: AuthUser, url: URL): Prom
       // Daily
       const dayEntry = dailyMap.get(r.date) ?? { present: 0, records: 0 };
       dayEntry.records += 1;
-      if (r.status === 'P' || r.status === 'RC') dayEntry.present += 1;
+      if (r.status === 'P') dayEntry.present += 1;
       dailyMap.set(r.date, dayEntry);
 
       // Class
@@ -211,19 +211,19 @@ export async function getAnalyticsData(env: Env, user: AuthUser, url: URL): Prom
       studentMap.set(r.student_id, sEntry);
     }
 
-  const attendanceRate = records > 0 ? Math.round((present / records) * 1000) / 10 : 100;
+  const attendanceRate = records > 0 ? Math.round((present / records) * 1000) / 10 : 0;
 
   const evolution = Array.from(dailyMap.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, d]) => ({
       date,
       records: d.records,
-      rate: d.records > 0 ? Math.round((d.present / d.records) * 1000) / 10 : 100,
+      rate: d.records > 0 ? Math.round((d.present / d.records) * 1000) / 10 : 0,
     }));
 
   const byClass = Array.from(classMap.values()).map((c) => ({
     ...c,
-    rate: c.records > 0 ? Math.round((c.present / c.records) * 1000) / 10 : 100,
+    rate: c.records > 0 ? Math.round((c.present / c.records) * 1000) / 10 : 0,
   }));
 
   // Identify risk students and top absentees

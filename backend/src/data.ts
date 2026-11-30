@@ -1170,19 +1170,25 @@ export async function listAttendance(url: URL, env: Env, user: AuthUser): Promis
     if (from) { sql += ` AND a.date >= ?`; binds.push(parseDate(from, 'data inicial')); }
     if (to) { sql += ` AND a.date <= ?`; binds.push(parseDate(to, 'data final')); }
     sql += ` ORDER BY a.date DESC, s.registration_number`;
-    if (!classId && !studentId && !date && !from && !to) {
-      const maxLimit = limitParam ? Math.min(Math.max(1, parseInt(limitParam, 10) || 500), 2000) : 500;
+    if (limitParam) {
+      const maxLimit = Math.min(Math.max(1, parseInt(limitParam, 10) || 500), 10000);
       sql += ` LIMIT ?`;
       binds.push(maxLimit);
     }
     const result = await env.DB.prepare(sql).bind(...binds).all<StudentRow & JsonRecord>();
+    const decryptedNames = new Map<string, string>();
     const items = await Promise.all(result.results.map(async (row) => {
       const { encrypted_name, ...item } = row;
-      let student_name = `Aluno ${item.registration_number || item.student_id || ''}`;
-      try {
-        student_name = await decryptText(env, encrypted_name);
-      } catch {
-        // fallback
+      const studentIdKey = String(item.student_id ?? '');
+      let student_name = studentIdKey ? decryptedNames.get(studentIdKey) : undefined;
+      if (!student_name) {
+        student_name = `Aluno ${item.registration_number || studentIdKey}`;
+        try {
+          student_name = await decryptText(env, encrypted_name);
+        } catch {
+          // fallback
+        }
+        if (studentIdKey) decryptedNames.set(studentIdKey, student_name);
       }
       return { ...item, student_name };
     }));

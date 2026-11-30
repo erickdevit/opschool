@@ -173,6 +173,12 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
     studentName: string;
   }>();
   const [taughtSessionsCount, setTaughtSessionsCount] = useState<number>(0);
+  const [dateAttendanceState, setDateAttendanceState] = useState<{
+    key: string;
+    items: Array<Record<string, unknown>>;
+    generalNotes: string | null;
+  } | null>(null);
+  const [dateAttendanceLoading, setDateAttendanceLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [notice, setNotice] = useState<{ severity: 'success' | 'error'; message: string }>();
@@ -180,6 +186,7 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
   const [filterWeekDay, setFilterWeekDay] = useState(() => getWeekDayForDate(today));
   const [filterShift, setFilterShift] = useState(() => getCurrentShift());
   const [filterLabId, setFilterLabId] = useState('');
+  const manualFilterRef = useRef(false);
   const [dirtyContextKey, setDirtyContextKey] = useState<string | null>(null);
 
   const loading =
@@ -189,7 +196,8 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
     enrollments.loading ||
     attendance.loading ||
     classNotes.loading ||
-    replacements.loading;
+    replacements.loading ||
+    dateAttendanceLoading;
 
   const canonicalDate = useMemo(() => {
     try {
@@ -198,6 +206,43 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
       return '';
     }
   }, [date]);
+
+  const currentContextKey = classId && canonicalDate ? `${classId}:${canonicalDate}` : '';
+
+  useEffect(() => {
+    if (!currentContextKey || !api || typeof api.get !== 'function') {
+      setDateAttendanceState(null);
+      setDateAttendanceLoading(false);
+      return;
+    }
+    let active = true;
+    setDateAttendanceLoading(true);
+    void api
+      .get<{ items?: Array<Record<string, unknown>>; generalNotes?: string | null }>(
+        `/v1/attendance?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(canonicalDate)}`,
+      )
+      .then((res) => {
+        if (!active) return;
+        if (Array.isArray(res?.items)) {
+          setDateAttendanceState({
+            key: currentContextKey,
+            items: res.items,
+            generalNotes: typeof res.generalNotes === 'string' ? res.generalNotes : null,
+          });
+        } else {
+          setDateAttendanceState(null);
+        }
+      })
+      .catch(() => {
+        if (active) setDateAttendanceState(null);
+      })
+      .finally(() => {
+        if (active) setDateAttendanceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, canonicalDate, classId, currentContextKey]);
 
   const prevDateRef = useRef(canonicalDate);
 
@@ -246,6 +291,39 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
     };
   }, [showGeneralNotes]);
 
+  const activeClasses = useMemo(
+    () => (classes.items ?? []).filter((c) => !c.deleted_at && c.active !== 0 && c.active !== false),
+    [classes.items],
+  );
+
+  // Relax automatic day/shift filters when they match zero active classes (e.g., at night or on Sunday)
+  useEffect(() => {
+    if (manualFilterRef.current || activeClasses.length === 0) return;
+    const withBoth = filterClassesByAttributes(activeClasses, {
+      weekDay: filterWeekDay,
+      shift: filterShift,
+      laboratoryId: filterLabId,
+    });
+    if (withBoth.length > 0) return;
+
+    if (filterShift) {
+      const withoutShift = filterClassesByAttributes(activeClasses, {
+        weekDay: filterWeekDay,
+        shift: '',
+        laboratoryId: filterLabId,
+      });
+      if (withoutShift.length > 0) {
+        setFilterShift('');
+        return;
+      }
+    }
+
+    if (filterWeekDay) {
+      setFilterShift('');
+      setFilterWeekDay('');
+    }
+  }, [activeClasses, filterLabId, filterShift, filterWeekDay]);
+
   const filteredClasses = useMemo(() => {
     return filterClassesByAttributes(classes.items ?? [], {
       weekDay: filterWeekDay,
@@ -292,6 +370,8 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
   useEffect(() => {
     if (classOptions.length > 0 && !classOptions.some((opt) => opt.value === classId)) {
       setClassId(classOptions[0]!.value);
+    } else if (classOptions.length === 0 && classId !== '') {
+      setClassId('');
     }
   }, [classId, classOptions]);
 
@@ -324,10 +404,27 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
     }
   }, [api, attendance.items, classId]);
 
+  const effectiveAttendanceItems = useMemo(() => {
+    const base = attendance.items ?? [];
+    if (!currentContextKey || !dateAttendanceState || dateAttendanceState.key !== currentContextKey) {
+      return base;
+    }
+    const others = base.filter(
+      (item) => !(item.class_id === classId && item.date === canonicalDate),
+    );
+    return [...others, ...(dateAttendanceState.items as typeof base)];
+  }, [attendance.items, canonicalDate, classId, currentContextKey, dateAttendanceState]);
+
   const existingClassNote = classNotes.items.find(
     (item) => !item.deleted_at && item.class_id === classId && item.date === canonicalDate,
   );
-  const existingCall = attendance.items.some(
+  const existingClassNoteText =
+    currentContextKey &&
+    dateAttendanceState?.key === currentContextKey &&
+    dateAttendanceState.generalNotes !== null
+      ? dateAttendanceState.generalNotes
+      : text(existingClassNote, 'notes');
+  const existingCall = effectiveAttendanceItems.some(
     (item) => !item.deleted_at && item.class_id === classId && item.date === canonicalDate,
   );
   const selectedClass = classes.items.find((c) => c.id === classId);
@@ -355,15 +452,14 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
         date: canonicalDate,
         students: students.items,
         enrollments: enrollments.items,
-        attendance: attendance.items,
+        attendance: effectiveAttendanceItems,
         replacements: replacements.items,
       }),
     );
-    const existingText = text(existingClassNote, 'notes');
-    setGeneralNotes(existingText);
-    if (existingText.trim()) setShowGeneralNotes(true);
+    setGeneralNotes(existingClassNoteText);
+    if (existingClassNoteText.trim()) setShowGeneralNotes(true);
     setExpandedNotes(new Set());
-  }, [attendance.items, canonicalDate, classId, dirtyContextKey, enrollments.items, existingClassNote, loading, replacements.items, students.items]);
+  }, [effectiveAttendanceItems, canonicalDate, classId, dirtyContextKey, enrollments.items, existingClassNoteText, loading, replacements.items, students.items]);
 
   const visibleRows = useMemo(() => {
     let list = rows;
@@ -454,6 +550,7 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
         today,
       });
       setDirtyContextKey(null);
+      setDateAttendanceState(null);
       await Promise.all([attendance.reload(), classNotes.reload(), replacements.reload()]);
       setTaughtSessionsCount((prev) => Math.max(prev, 1));
       setSaveSuccess(true);
@@ -810,16 +907,74 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Unified Single-Line Toolbar (Collapsible) */}
+      {/* Unified Responsive Toolbar (Primary pinned + Secondary collapsible) */}
       <CollapsibleFilterBar
         title="Filtros da chamada"
         storageKey="filter_attendance_expanded"
         activeCount={(search ? 1 : 0) + (studentStatusFilter !== 'ativos' ? 1 : 0) + (filterWeekDay ? 1 : 0) + (filterShift ? 1 : 0) + (filterLabId ? 1 : 0)}
-        summary={classOptions.find((o) => o.value === classId)?.label}
+        summary={
+          classOptions.find((o) => o.value === classId)?.label ??
+          (activeClasses.length > 0 ? 'Nenhuma turma para os filtros' : undefined)
+        }
+        pinnedContent={
+          <div className="flex flex-col gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_190px] gap-2.5 items-end">
+              {/* Turma */}
+              <div className="min-w-0">
+                <SelectField
+                  label="Turma"
+                  value={classId}
+                  onChange={(val) => {
+                    setSaveSuccess(false);
+                    setClassId(val);
+                  }}
+                  options={
+                    classOptions.length > 0
+                      ? classOptions
+                      : [{ value: '', label: 'Nenhuma turma para este filtro' }]
+                  }
+                />
+              </div>
+
+              {/* Data */}
+              <div className="min-w-0">
+                <DateField
+                  label="Data da chamada"
+                  value={date}
+                  onChange={(val) => {
+                    setSaveSuccess(false);
+                    setDate(val);
+                  }}
+                  required
+                  min={classStartDate || undefined}
+                  max={classEndDate && classEndDate < today ? classEndDate : today}
+                />
+              </div>
+            </div>
+
+            {activeClasses.length > 0 && classOptions.length === 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                <span>Nenhuma turma encontrada para o dia, turno ou laboratório selecionado.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    manualFilterRef.current = false;
+                    setFilterWeekDay('');
+                    setFilterShift('');
+                    setFilterLabId('');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-900 text-white font-semibold hover:bg-amber-800 transition-colors cursor-pointer"
+                >
+                  Mostrar todas as turmas
+                </button>
+              </div>
+            )}
+          </div>
+        }
       >
-        <div className="flex flex-wrap xl:flex-nowrap items-end gap-2.5">
-          {/* Busca aluno - no canto esquerdo iniciando a linha */}
-          <div className="flex-1 min-w-[180px] flex flex-col gap-1.5 text-left">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
+          {/* Busca aluno */}
+          <div className="sm:col-span-2 lg:col-span-1 min-w-0 flex flex-col gap-1.5 text-left">
             <label htmlFor="search-student" className="text-xs font-semibold text-slate-700">
               Buscar aluno
             </label>
@@ -839,66 +994,47 @@ export function AttendancePage({ today = todayInSaoPaulo() }: { today?: string }
             </div>
           </div>
 
-          {/* Turma */}
-          <div className="flex-1 min-w-[200px]">
-            <SelectField
-              label="Turma"
-              value={classId}
-              onChange={(val) => {
-                setSaveSuccess(false);
-                setClassId(val);
-              }}
-              options={classOptions}
-            />
-          </div>
-
-          {/* Data */}
-          <div className="w-full sm:w-36 shrink-0">
-            <DateField
-              label="Data da chamada"
-              value={date}
-              onChange={(val) => {
-                setSaveSuccess(false);
-                setDate(val);
-              }}
-              required
-              min={classStartDate || undefined}
-              max={classEndDate && classEndDate < today ? classEndDate : today}
-            />
-          </div>
-
           {/* Dia da semana */}
-          <div className="w-full sm:w-32 shrink-0">
+          <div className="min-w-0">
             <SelectField
               label="Dia"
               value={filterWeekDay}
-              onChange={setFilterWeekDay}
+              onChange={(val) => {
+                manualFilterRef.current = true;
+                setFilterWeekDay(val);
+              }}
               options={weekDayFilterOptions}
             />
           </div>
 
           {/* Turno */}
-          <div className="w-full sm:w-32 shrink-0">
+          <div className="min-w-0">
             <SelectField
               label="Turno"
               value={filterShift}
-              onChange={setFilterShift}
+              onChange={(val) => {
+                manualFilterRef.current = true;
+                setFilterShift(val);
+              }}
               options={shiftFilterOptions}
             />
           </div>
 
           {/* Lab */}
-          <div className="w-full sm:w-32 shrink-0">
+          <div className="min-w-0">
             <SelectField
               label="Lab"
               value={filterLabId}
-              onChange={setFilterLabId}
+              onChange={(val) => {
+                manualFilterRef.current = true;
+                setFilterLabId(val);
+              }}
               options={labOptions}
             />
           </div>
 
           {/* Status do aluno */}
-          <div className="w-full sm:w-32 shrink-0">
+          <div className="min-w-0">
             <SelectField
               label="Status"
               value={studentStatusFilter}

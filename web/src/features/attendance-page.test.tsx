@@ -321,4 +321,53 @@ describe('AttendancePage', () => {
     expect(saveBtn).not.toHaveClass('bg-emerald-600');
     expect(saveBtn).toHaveAttribute('title', 'Salvar chamada');
   });
+
+  it('loads saved attendance and general notes for the selected class and date from /v1/attendance even when absent from the cached entity list', async () => {
+    const apiWithGet = mocks.api as typeof mocks.api & { get?: ReturnType<typeof vi.fn> };
+    apiWithGet.get = vi.fn().mockResolvedValue({
+      items: [
+        {
+          id: 'att-old-1',
+          class_id: 'class-1',
+          student_id: 'student-1',
+          date: '2026-08-15',
+          status: 'J',
+          notes: 'Atestado médico',
+        },
+      ],
+      generalNotes: 'Chamada histórica recuperada',
+    });
+
+    render(<AttendancePage today="2026-08-15" />);
+    expect(await screen.findByText('Ana Souza')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(apiWithGet.get).toHaveBeenCalledWith('/v1/attendance?classId=class-1&date=2026-08-15');
+    });
+
+    const justifiedBtn = screen.getByRole('button', { name: 'J' });
+    expect(justifiedBtn).toHaveAttribute('aria-pressed', 'true');
+    const presentBtn = screen.getByRole('button', { name: 'P' });
+    expect(presentBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByDisplayValue('Chamada histórica recuperada')).toBeInTheDocument();
+
+    delete apiWithGet.get;
+  });
+
+  it('relaxes automatic day/shift filters when no classes match so the class selector is never empty', async () => {
+    const originalClasses = mocks.entities.classes;
+    mocks.entities.classes = [
+      { id: 'class-manha', name: '12 - SEGUNDA 08-11 LAB1', course_id: 'course-1', week_day: 'Terça-feira', shift: 'manha', active: 1 },
+    ];
+
+    // 2026-11-30 is Segunda-feira, so auto-selected Segunda-feira + current shift won't match Terça-feira + manha
+    render(<AttendancePage today="2026-11-30" />);
+
+    await waitFor(() => {
+      const turmaSelect = screen.getByLabelText('Turma') as HTMLSelectElement;
+      expect(turmaSelect.value).toBe('class-manha');
+    });
+
+    mocks.entities.classes = originalClasses;
+  });
 });

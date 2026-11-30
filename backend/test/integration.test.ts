@@ -822,4 +822,77 @@ describe('End-to-End Integration and Real Database Simulation', () => {
     expect(secondLogin.status).toBe(200);
     expect(secondLogin.data.user.email).toBe('legado@opschool.test');
   });
+
+  it('returns all attendance records without 500-row truncation when unfiltered and keeps analytics rate consistent', async () => {
+    const { env, rawDb } = createTestEnvironment();
+    const bootstrap = await request(env, '/auth/bootstrap', {
+      method: 'POST',
+      headers: { 'x-bootstrap-secret': 'bootstrap-secret-local-32-bytes-min-key' },
+      body: { name: 'Admin Master', email: 'admin@opschool.test', password: 'Senha Forte 123!' },
+    });
+    expect(bootstrap.status).toBe(201);
+    const login = await request(env, '/auth/login', {
+      body: { email: 'admin@opschool.test', password: 'Senha Forte 123!' },
+    });
+    expect(login.status).toBe(200);
+    const token = login.data.accessToken as string;
+    const adminId = login.data.user.id as string;
+
+    const course = await request(env, '/api/courses', {
+      token,
+      body: { name: 'Informática', code: 'INF-01' },
+    });
+    expect(course.status).toBe(201);
+    const lab = await request(env, '/api/laboratories', {
+      token,
+      body: { name: 'Lab 1' },
+    });
+    expect(lab.status).toBe(201);
+    const cls = await request(env, '/api/classes', {
+      token,
+      body: {
+        name: 'Turma Antiga',
+        courseId: course.data.id,
+        laboratoryId: lab.data.id,
+        shift: 'manha',
+        weekDay: 'segunda',
+      },
+    });
+    expect(cls.status).toBe(201);
+    const student = await request(env, '/api/students', {
+      token,
+      body: {
+        classId: cls.data.id,
+        name: 'Aluno Histórico',
+        registrationNumber: '9001',
+        cpf: '123.456.789-01',
+        contact: '11999999999',
+        birthDate: '2005-01-01',
+      },
+    });
+    expect(student.status).toBe(201);
+
+    // Insert 550 attendance records directly to exceed the former 500-row limit
+    const insertStmt = rawDb.prepare(
+      `INSERT INTO attendance_records (id, class_id, student_id, date, status, recorded_by_user_id, sync_status, sync_version, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'SYNCED', 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+    );
+    const baseTime = Date.parse('2025-01-01T12:00:00Z');
+    for (let i = 0; i < 550; i += 1) {
+      const d = new Date(baseTime + i * 86_400_000).toISOString().slice(0, 10);
+      const status = i === 0 ? 'J' : i % 5 === 0 ? 'F' : 'P';
+      insertStmt.run(`att-hist-${i}`, cls.data.id, student.data.id, d, status, adminId);
+    }
+
+    const listAll = await request(env, '/v1/attendance', { token });
+    expect(listAll.status).toBe(200);
+    expect(listAll.data.items.length).toBe(550);
+    expect(listAll.data.items.some((r: Record<string, unknown>) => r.date === '2025-01-01' && r.status === 'J')).toBe(true);
+
+    // Empty range in analytics should return attendanceRate 0 (not 100)
+    const emptyAnalytics = await request(env, '/v1/analytics?from=2020-01-01&to=2020-01-31', { token });
+    expect(emptyAnalytics.status).toBe(200);
+    expect(emptyAnalytics.data.records).toBe(0);
+    expect(emptyAnalytics.data.attendanceRate).toBe(0);
+  });
 });
